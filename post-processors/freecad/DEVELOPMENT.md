@@ -64,7 +64,7 @@ FreeCAD hardcodes coolant commands as `M7`/`M07`, `M8`/`M08`, and `M9`/`M09`. A 
 - `_make_postable(label, [])` does not create a deduplication barrier. A postable without a path does; an empty `Path` does not.
 - `supported_commands` is substring-matched, so `M3` also matches `M30`.
 - The `.fcm` validator checks axis limit ordering, kinematic chains, post resolution, property keys, and ignored keys.
-- `processing.f_for_rapid_moves` is not read from `.fcm` by this FreeCAD version. `_convert_rapid_move()` enforces the desired behavior directly.
+- The definitions don't set `f_for_rapid_moves`. FreeCAD doesn't read it from `processing`, and since 26.3rc3 it is a post property that is off by default. `_convert_rapid_move()` drops `F` from every `G0` either way.
 - `processing.filter_inefficient_moves` is currently unused upstream. Keep it `false`; `_optimize_g0()` is not called by `export2()` and `collapse_g0()` has no active caller.
 - Command annotations include `ANNOT_MODAL_BARRIER`, `ANNOT_ALLOW_UNSUPPORTED`, and `ANNOT_NO_COLLAPSE_G0`.
 
