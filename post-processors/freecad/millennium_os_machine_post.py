@@ -22,6 +22,7 @@
 
 from typing import Any, Dict, List
 import inspect
+import math
 import re
 
 from Path.Post.Processor import PostProcessor
@@ -105,6 +106,40 @@ MOVE_COMMANDS = (
     "G73", "G81", "G82", "G83",
 )
 
+# Inverse-time feed for G1 moves that turn a rotary axis, such as FreeCAD's Rotary Surface
+# operation. Whenever X, Y or Z moves, RRF applies a units-per-minute F to the linear distance
+# alone, so on a move with little X or Z travel the rotary can turn far faster than the feed
+# meant, up to its M203 limit. In G93 a move takes 1/F minutes instead, and RRF needs F on every
+# G1. The post works that F out from the tool tip's path over the part.
+FEED_INVERSE_TIME = "G93"
+FEED_UNITS_PER_MINUTE = "G94"
+LINEAR_MOVES = ("G1", "G01")
+FEED_MOVES = LINEAR_MOVES + ("G2", "G02", "G3", "G03")
+LINEAR_WORDS = ("X", "Y", "Z")
+ROTARY_WORDS = ("A", "B", "C")
+INVERSE_TIME_DECIMALS = 4
+# F for a move whose tool tip hardly moves over the part, as on the rotary centreline. RRF still
+# holds each axis to its M203 speed. The MOS-nxt Fusion post uses the same ceiling.
+INVERSE_TIME_MAX = 99999.9999
+# The tool-tip path is summed in steps of at most this many degrees.
+ROTARY_PATH_STEP_DEG = 1.0
+# Angles slightly outside an axis limit are rounding, not a problem.
+ROTARY_LIMIT_TOLERANCE = 1e-6
+
+# FreeCAD's Rotary Surface operation turns the rotary the opposite way to indexed operations
+# (https://github.com/FreeCAD/FreeCAD/issues/34792). At angle A it cuts the material that the
+# work-plane solver, and the MOS-nxt Fusion post, bring under the tool at -A, so a part that is
+# not symmetric front to back would come out mirrored. Until FreeCAD fixes that, the post
+# reverses the rotary angles of Rotary Surface operations so they turn like everything else.
+#
+# REMOVE WHEN FREECAD FIXES IT: with a fixed FreeCAD this reversal is what mirrors the part. Set
+# it to False then, and decide how to treat older FreeCAD builds. The MOS-nxt post carries the
+# same reversal, tracked in https://github.com/MillenniumMachines/MOS-nxt/issues/112.
+REVERSE_ROTARY_SURFACE = True
+ROTARY_SURFACE_REVERSED_COMMENT = (
+    "(Rotary Surface: rotary angles reversed to match indexed operations)"
+)
+
 # MillenniumOS custom codes must appear in supported_commands or
 # convert_command_to_gcode() raises CAMValueError.
 MOS_EXTRA_COMMANDS = [
@@ -121,6 +156,96 @@ MOS_EXTRA_COMMANDS = [
     "M7000",
     "M7001",
 ]
+
+
+def rotate_about(point, axis, degrees):
+    """`point` turned by `degrees` about the unit vector `axis` through the origin.
+
+    Right-hand rule.
+    """
+    x, y, z = point
+    ux, uy, uz = axis
+    c = math.cos(math.radians(degrees))
+    s = math.sin(math.radians(degrees))
+    dot = ux * x + uy * y + uz * z
+    return (
+        x * c + (uy * z - uz * y) * s + ux * dot * (1 - c),
+        y * c + (uz * x - ux * z) * s + uy * dot * (1 - c),
+        z * c + (ux * y - uy * x) * s + uz * dot * (1 - c),
+    )
+
+
+def rotary_tip_path(start, end, sweep, axis):
+    """Length of the tool tip's path over the part for a G1 that turns one rotary axis.
+
+    `start` and `end` are the tip's work coordinates (X, Y, Z), `sweep` is how far the axis
+    turns in degrees, and `axis` is its unit vector. The rotary centreline must pass through
+    work zero. The machine moves every axis in step, so the tip is followed in the part's frame.
+    The rotary turns the part by +A about its axis, as FreeCAD's work-plane solver has it, so
+    the tip at work position p and angle a sits at p turned by -a. The sign only matters when
+    the tip also moves around the axis.
+    """
+    steps = max(1, math.ceil(abs(sweep) / ROTARY_PATH_STEP_DEG))
+    length = 0.0
+    previous = tuple(start)
+    for i in range(1, steps + 1):
+        t = i / steps
+        point = tuple(s + (e - s) * t for s, e in zip(start, end))
+        here = rotate_about(point, axis, -sweep * t)
+        length += math.dist(previous, here)
+        previous = here
+    return length
+
+
+def inverse_time_word(feed_per_minute, length):
+    """The F word value of a G93 move of tool-tip `length` at `feed_per_minute`, in the same unit.
+
+    It is 1 / (minutes the move takes), so a longer path gives a smaller F.
+    """
+    value = INVERSE_TIME_MAX if length <= 1e-9 else min(feed_per_minute / length, INVERSE_TIME_MAX)
+    text = f"{value:.{INVERSE_TIME_DECIMALS}f}".rstrip("0").rstrip(".")
+    if float(text) <= 0:  # a move of more than 20000 minutes still needs a positive F
+        text = f"{10 ** -INVERSE_TIME_DECIMALS:.{INVERSE_TIME_DECIMALS}f}"
+    return text
+
+
+def is_rotary_surface(op):
+    """True for FreeCAD's Rotary Surface operation."""
+    return type(getattr(op, "Proxy", None)).__name__ == "ObjectRotarySurface"
+
+
+def reverse_rotary_angles(commands):
+    """`commands` with every rotary angle negated; commands without one are passed through."""
+    result = []
+    for command in commands:
+        params = command.Parameters
+        if not any(word in params for word in ROTARY_WORDS):
+            result.append(command)
+            continue
+        reversed_params = {
+            word: (-value or 0.0) if word in ROTARY_WORDS else value  # no -0.0
+            for word, value in params.items()
+        }
+        result.append(Path.Command(command.Name, reversed_params, dict(command.Annotations)))
+    return result
+
+
+def rotary_feed_mode_problem(op):
+    """Why `op` can't be posted with inverse-time feeds, or None.
+
+    Rotary Surface's Feed Mode "Surface Speed" writes F as degrees per minute for a controller
+    that reads it that way on rotary moves. The post reads F as the tool-tip feed, so that F
+    would run several times too fast at small radii.
+    """
+    if not is_rotary_surface(op):
+        return None
+    if str(getattr(op, "FeedMode", "")) != "SurfaceSpeed":
+        return None
+    return (
+        f"{getattr(op, 'Label', 'Rotary Surface')}: Feed Mode 'Surface Speed' writes F in "
+        "degrees per minute, but the post takes F as the tool-tip feed to work out its "
+        "inverse-time (G93) feeds. Set Feed Mode to Axial Only."
+    )
 
 
 def rrf_safe_string(s):
@@ -297,6 +422,10 @@ class MillenniumOSMachine(PostProcessor):
         super().__init__(job=job, tooltip=tooltip, tooltipargs=tooltipargs, units=units)
         self._used_wcs: List[int] = []
         self._active_wcs = False
+        # Inverse-time feed state: whether the output is in G93, and whether the next feed move
+        # must restate its units-per-minute F after the switch back to G94.
+        self._inverse_time = False
+        self._restate_feed = False
         Path.Log.debug("MillenniumOS machine post processor initialized.")
 
     def init_values(self, values: Values) -> None:
@@ -441,6 +570,56 @@ class MillenniumOSMachine(PostProcessor):
 
         return used
 
+    def _check_rotary_feed_modes(self, postables):
+        """Refuse an operation whose F the inverse-time feeds can't use.
+
+        See rotary_feed_mode_problem().
+        """
+        for _, sublist in postables:
+            for item in sublist:
+                if getattr(item, "item_type", None) != "operation":
+                    continue
+                message = rotary_feed_mode_problem(self._wrapped_op(getattr(item, "source", None)))
+                if message:
+                    raise ValueError(message)
+
+    def _reverse_rotary_surface(self, postables):
+        """Reverse the rotary angles of Rotary Surface operations, see REVERSE_ROTARY_SURFACE.
+
+        Runs before anything reads the angles: the limit check, the duplicate suppression and
+        the inverse-time feeds all see the reversed values. A comment after the operation's
+        leading comments says so in the output.
+        """
+        if not REVERSE_ROTARY_SURFACE:
+            return
+        for _, sublist in postables:
+            for item in sublist:
+                if getattr(item, "item_type", None) != "operation":
+                    continue
+                if not is_rotary_surface(self._wrapped_op(getattr(item, "source", None))):
+                    continue
+                commands = list(item.path.Commands) if getattr(item, "path", None) else []
+                if not commands:
+                    continue
+                lead = 0
+                while lead < len(commands) and commands[lead].Name.startswith("("):
+                    lead += 1
+                item.path = Path.Path(
+                    commands[:lead]
+                    + [Path.Command(ROTARY_SURFACE_REVERSED_COMMENT)]
+                    + reverse_rotary_angles(commands[lead:])
+                )
+
+    @staticmethod
+    def _wrapped_op(obj):
+        """`obj`, or for a dressup the operation it wraps (None if there is none)."""
+        for _ in range(10):  # dressups of dressups, but never a loop
+            if obj is None or hasattr(obj, "ToolController"):
+                break
+            base = getattr(obj, "Base", None)
+            obj = None if isinstance(base, (list, tuple)) else base
+        return obj
+
     def _expand_prefix(self, postables):
         """Prepend MillenniumOS job setup ahead of the standard preamble.
 
@@ -461,6 +640,8 @@ class MillenniumOSMachine(PostProcessor):
         ]
 
         self._used_wcs = self._collect_used_wcs(postables)
+        self._check_rotary_feed_modes(postables)
+        self._reverse_rotary_surface(postables)
 
         lines: List[str] = []
 
@@ -709,6 +890,173 @@ class MillenniumOSMachine(PostProcessor):
         value = f"{seconds:.3f}".rstrip("0").rstrip(".")
         return f"G4 S{value}"
 
+    # ------------------------------------------------------------------
+    # Inverse-time feed for continuous rotary moves
+    # ------------------------------------------------------------------
+
+    def convert_command_to_gcode(self, command: Path.Command) -> str:
+        """Output each run of G1 moves that turn a rotary axis in G93, everything else in G94.
+
+        Comments keep the feed mode. Any other command ends a G93 run: the post switches back
+        to G94, and the next feed move restates its F, because RRF keeps no units-per-minute F
+        through G93. Literal G-code items end a run too, see _convert_item_commands().
+        """
+        name = command.Name
+        if name.startswith("("):
+            return super().convert_command_to_gcode(command)
+
+        self._check_rotary_limits(command)
+        inverse = self._inverse_time_feed(command) if name in LINEAR_MOVES else None
+
+        lines = []
+        if inverse is not None:
+            if not self._inverse_time:
+                lines.append(FEED_INVERSE_TIME)
+                self._inverse_time = True
+            kept = {k: v for k, v in command.Parameters.items() if k != "F"}
+            gcode = super().convert_command_to_gcode(Path.Command(name, kept)) or name
+            lines.append(f"{gcode}{self.values.get('COMMAND_SPACE', ' ')}F{inverse}")
+            return "\n".join(lines)
+
+        lines.extend(self._leave_inverse_time())
+        if self._restate_feed and name in FEED_MOVES:
+            self._restate_feed = False
+            gcode = self._convert_with_feed(command)
+        else:
+            gcode = super().convert_command_to_gcode(command)
+        if not lines:
+            return gcode
+        return "\n".join(lines + ([gcode] if gcode else []))
+
+    def _leave_inverse_time(self):
+        """["G94"] when the output is in G93, and the next feed move then restates F."""
+        if not self._inverse_time:
+            return []
+        self._inverse_time = False
+        self._restate_feed = True
+        return [FEED_UNITS_PER_MINUTE]
+
+    def _convert_with_feed(self, command):
+        """Convert a feed move with its F word, even when F did not change.
+
+        The base drops an unchanged F (in _convert_move() against machine_state.previous on
+        26.3rc1 and rc2), so `previous` loses F for the duration of the call.
+        """
+        state = getattr(self, "machine_state", None)
+        feed = getattr(state, "F", None)
+        if "F" in command.Parameters or feed is None:
+            return super().convert_command_to_gcode(command)
+
+        params = dict(command.Parameters)
+        params["F"] = feed
+        restated = Path.Command(command.Name, params, dict(command.Annotations))
+        previous = getattr(state, "previous", None)
+        if not isinstance(previous, dict):
+            return super().convert_command_to_gcode(restated)
+        saved = previous.get("F")
+        previous["F"] = None
+        try:
+            return super().convert_command_to_gcode(restated)
+        finally:
+            previous["F"] = saved
+
+    def _rotary_axis(self, letter):
+        """The machine definition's rotary axis `letter`, or None."""
+        axes = getattr(self._machine, "rotary_axes", None) or {}
+        return axes.get(letter)
+
+    def _check_rotary_limits(self, command):
+        """Refuse a move to a rotary angle outside the machine definition's limits.
+
+        RRF stops the job with "target position outside machine limits" at such a move, partway
+        through the cut. A Rotary Surface spiral turns A once per Step Over, so a long part can
+        reach the Spit Roast's ±3600° within one operation.
+        """
+        if command.Name not in MOVE_COMMANDS:
+            return
+        for letter in ROTARY_WORDS:
+            value = command.Parameters.get(letter)
+            axis = self._rotary_axis(letter) if value is not None else None
+            if axis is None:
+                continue
+            low, high = float(axis.min_limit), float(axis.max_limit)
+            if not low - ROTARY_LIMIT_TOLERANCE <= value <= high + ROTARY_LIMIT_TOLERANCE:
+                raise ValueError(
+                    f"{command.Name} {letter}{value:g} is outside the {letter} limits of the "
+                    f"machine definition ({low:g} to {high:g}), and RRF would stop the job "
+                    "there. Reduce how far the operation turns, for example with a larger "
+                    "Step Over or by splitting it, or set the limits to match M208."
+                )
+
+    def _inverse_time_feed(self, command):
+        """The G93 F word value for a G1 that turns a rotary axis, None for any other G1.
+
+        Uses the tool tip's path over the part (rotary_tip_path()) and the move's F as the
+        tool-tip feed. machine_state already holds this move's end, and `previous` its start.
+        """
+        state = getattr(self, "machine_state", None)
+        previous = getattr(state, "previous", None)
+        rotary = [w for w in ROTARY_WORDS if w in command.Parameters]
+        if not rotary:
+            return None
+        if not isinstance(previous, dict):
+            raise ValueError(
+                "MillenniumOS: machine_state is unavailable, so the inverse-time feed of a rotary "
+                "move can't be worked out."
+            )
+        turning = [w for w in rotary if previous.get(w) != getattr(state, w, None)]
+        if not turning:
+            return None
+        if len(turning) > 1:
+            raise ValueError(
+                "MillenniumOS drives one rotary axis, but a G1 turns "
+                f"{' and '.join(turning)} together."
+            )
+
+        letter = turning[0]
+        axis = self._rotary_axis(letter)
+        if axis is None:
+            raise ValueError(
+                f"A G1 turns {letter}, which is not a rotary axis of the machine definition."
+            )
+        wrap = getattr(axis, "wrap_strategy", "unwound")
+        wrap = getattr(wrap, "value", wrap)
+        if wrap != "unwound":
+            raise ValueError(
+                f"The {letter} axis wrap strategy is '{wrap}'. RRF turns {letter} the long way "
+                "round when its angle wraps, so continuous rotary moves can't be posted. Set "
+                "the wrap strategy to Unwound in the Machine Editor."
+            )
+
+        start = [previous.get(w) for w in LINEAR_WORDS + (letter,)]
+        end = [getattr(state, w, None) for w in LINEAR_WORDS + (letter,)]
+        if None in start or None in end:
+            raise ValueError(
+                f"A G1 turns {letter} from a position the post doesn't know, so its "
+                "inverse-time feed can't be worked out. Move to a known X, Y, Z and "
+                f"{letter} before the first rotary feed move."
+            )
+        feed = getattr(state, "F", None)
+        if not feed:
+            raise ValueError(f"A G1 that turns {letter} has no feed rate.")
+
+        v = axis.rotation_vector
+        length = rotary_tip_path(start[:3], end[:3], end[3] - start[3], (v.x, v.y, v.z))
+        # machine_state holds FreeCAD's internal mm/s.
+        return inverse_time_word(feed * 60.0, length)
+
+    def _convert_start_section(self, section_name, sublist):
+        """Each output file starts in G94 (the preamble)."""
+        super()._convert_start_section(section_name, sublist)
+        self._inverse_time = False
+        self._restate_feed = False
+
+    def _convert_item_commands(self, item, gcode_lines):
+        """Leave inverse-time mode before literal G-code, such as a macro call."""
+        if getattr(item, "item_type", None) == "str":
+            gcode_lines.extend(self._leave_inverse_time())
+        super()._convert_item_commands(item, gcode_lines)
+
     def _convert_rapid_move(self, command: Path.Command) -> str:
         """Drop F from G0. Rapids run at machine limits under MillenniumOS.
 
@@ -823,6 +1171,26 @@ class MillenniumOSMachine(PostProcessor):
         """
         issues = super().get_sanity_checks(job)
 
+        operations = getattr(getattr(job, "Operations", None), "Group", None) or []
+        active = [op for op in operations if getattr(op, "Active", True)]
+        for op in active:
+            message = rotary_feed_mode_problem(op)
+            if message:
+                issues.append(self._create_squawk("WARNING", message))
+        if REVERSE_ROTARY_SURFACE and any(is_rotary_surface(op) for op in active):
+            issues.append(
+                self._create_squawk(
+                    "NOTE",
+                    translate(
+                        "CAM",
+                        "Rotary Surface: the post reverses the rotary angles so the "
+                        "operation turns the same way as indexed operations (FreeCAD "
+                        "issue 34792). If your FreeCAD build has that issue fixed, the "
+                        "part will come out mirrored: update the post first.",
+                    ),
+                )
+            )
+
         machine = self._machine
         if machine is None:
             return issues
@@ -843,15 +1211,29 @@ class MillenniumOSMachine(PostProcessor):
                         ),
                     )
                 )
+            for letter, axis in sorted(machine.rotary_axes.items()):
+                wrap = getattr(axis, "wrap_strategy", "unwound")
+                wrap = getattr(wrap, "value", wrap)
+                if wrap != "unwound":
+                    issues.append(
+                        self._create_squawk(
+                            "WARNING",
+                            translate(
+                                "CAM",
+                                "The {} axis wrap strategy is '{}'. RRF turns the axis the "
+                                "long way round when its angle wraps, so continuous rotary "
+                                "moves will not post. Set it to Unwound in the Machine Editor.",
+                            ).format(letter, wrap),
+                        )
+                    )
             issues.append(
                 self._create_squawk(
                     "NOTE",
                     translate(
                         "CAM",
-                        "Rotary support is indexed (3+1) only. Continuous 4-axis "
-                        "needs inverse-time feed (G93), which FreeCAD does not emit. "
-                        "Work zero must sit on the rotary centreline: nothing applies "
-                        "a pivot offset.",
+                        "Work zero must sit on the rotary centreline: nothing applies a "
+                        "pivot offset, and the inverse-time (G93) feeds of continuous "
+                        "rotary moves are worked out from it.",
                     ),
                 )
             )
