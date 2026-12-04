@@ -114,7 +114,7 @@
                 ]
             },
             "dwo_supported": true,
-            "notes": "Rotary variant: Spit Roast 4th axis (A, about X) on a Milo V2.0. A-axis figures are the MosFourthAxis plugin defaults from rotary-plugin-config.g (M208 A+/-3600, M203 A45000, M201 A300, M92 A177.7919) - replace them with your own if you have recalibrated. Indexed (3+1) positioning only: the post emits G0 A<angle> and the path already rotated into the machine frame. Continuous/simultaneous 4-axis is NOT supported - it needs inverse-time feed (G93), which FreeCAD's post pipeline does not emit. Work zero must sit on the rotary centreline (probe it with M4910) because nothing applies a pivot offset.",
+            "notes": "Rotary variant: Spit Roast 4th axis (A, about X) on a Milo V2.0. A-axis figures are the MosFourthAxis plugin defaults from rotary-plugin-config.g (M208 A+/-3600, M203 A45000, M201 A300, M92 A177.7919) - replace them with your own if you have recalibrated. Indexed (3+1) operations post as G0 A<angle> with the path already rotated into the machine frame. Rotary Surface (continuous) operations post with inverse-time feed (G93), which the post works out; see the README for their limits. Work zero must sit on the rotary centreline (probe it with M4910) because nothing applies a pivot offset.",
             "rotation_strategy": "dwo",
             "tcp_supported": false
         },
