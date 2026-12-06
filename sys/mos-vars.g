@@ -48,6 +48,13 @@ global mosTT = { vector(limits.tools, global.mosET) }
 ; null - tool change complete
 global mosTCS = null
 
+; Rotation compensation angle in degrees that M5011 applied
+; (G68 around the origin of the active WCS), or null when
+; none is applied. G27 and the probing macros cancel G68
+; before they move in machine co-ordinates, so tpost.g and
+; resume.g use this to put the rotation back.
+global mosRot = null
+
 ; Clearance distance in mm. This is a static number that
 ; we add to operator-provided values to make sure we can
 ; move down to a probing location before starting the probing

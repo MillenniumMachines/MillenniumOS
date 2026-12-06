@@ -6,6 +6,8 @@
 
 Parking is used widely throughout probing and tool changing to move the spindle and work area to safe, easily accessible locations. CNC Firmwares do not always provide a generic park function (including RRF) so we implement our own.
 
+If rotation compensation is active, `G27` cancels it (`G69`) before it moves, because RRF would otherwise move X and Y as well when it raises Z. See `M5011` for when it is restored.
+
 ### `G37` - PROBE TOOL LENGTH
 
 When using multiple milling tools, we must compensate for length differences between the tools. G37 can be used to (re-)calculate the length of the current tool in relation to a reference surface. `G37` is used widely by CNC mills to probe tool lengths but is not implemented by RRF, so again we implement our own.
@@ -49,6 +51,8 @@ M5011 W0
 ```
 
 Looks up stored rotation values from WCS details and if a rotation value is given, will prompt the operator to apply it as a rotation compensation value using the inbuilt `G68` command.
+
+The applied rotation stays in force for the rest of the job. `G27` and tool length probing cancel it while they move in machine co-ordinates, and it is restored at the end of each tool change in the job (`tpost.g`) and when a paused job resumes (`resume.g`). A tool change made while the job is paused leaves it off until the job resumes. Finishing or cancelling the job, answering No to the prompt, or running _Disable Rotation Compensation_ clears it.
 
 ### `M6515` - CHECK CO-ORDINATES ARE WITHIN MACHINE LIMITS
 
