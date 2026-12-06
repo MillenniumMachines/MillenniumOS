@@ -62,4 +62,8 @@ else
     ; Probe Z origin using installed tool
     G37.1
 
+; G27 and the tool length probe cancel rotation compensation,
+; so put back any that M5011 applied.
+M98 P"mos/restore-rotation.g"
+
 set global.mosTCS = null

@@ -4,3 +4,7 @@
 ; Apparently also triggered when pausing.
 ; Park the spindle.
 G27
+
+; The job is over, so tool changes must not restore its
+; rotation compensation.
+set global.mosRot = null

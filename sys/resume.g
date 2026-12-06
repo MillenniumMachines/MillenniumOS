@@ -26,3 +26,7 @@ M9 R1
 
 ; Move down to the stored co-ordinates.
 G53 G0 R1 X0 Y0 Z0
+
+; The park in pause.g cancelled rotation compensation, so put
+; back any that M5011 applied.
+M98 P"mos/restore-rotation.g"
