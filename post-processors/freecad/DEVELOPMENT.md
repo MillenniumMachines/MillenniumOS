@@ -90,6 +90,7 @@ FreeCAD hardcodes coolant commands as `M7`/`M07`, `M8`/`M08`, and `M9`/`M09`. A 
 - The definitions don't set `f_for_rapid_moves`. FreeCAD doesn't read it from `processing`, and since 26.3rc3 it is a post property that is off by default. `_convert_rapid_move()` drops `F` from every `G0` either way.
 - `processing.filter_inefficient_moves` is currently unused upstream. Keep it `false`; `_optimize_g0()` is not called by `export2()` and `collapse_g0()` has no active caller.
 - Command annotations include `ANNOT_MODAL_BARRIER`, `ANNOT_ALLOW_UNSUPPORTED`, and `ANNOT_NO_COLLAPSE_G0`.
+- The `_Rotary` definitions set `machine.kinematics.rotation_strategy` to `post_transform`. It writes the same G-code as `dwo`, and FreeCAD 26.3 warns about `dwo` with an empty `post_rotary_move`, which MillenniumOS doesn't need. Builds before 26.3 and weekly-2026.12.09 refuse it. `dwo_supported` is derived from the strategy and saved as `false`.
 
 ## Validation notes
 

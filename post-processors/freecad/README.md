@@ -47,12 +47,19 @@ nominal in the same way as everything else here:
 | Acceleration | 300 °/s² | `M201 A300` (not carried into the `.fcm`) |
 | Steps/degree | 177.7919 | `M92 A177.7919` |
 
-`kinematics.rotation_strategy` is `dwo`. That is the only strategy the base class can
-actually emit for a control with no tilted-work-plane command, and what it emits is a
-plain `G0 A<angle>` with the path already rotated into the machine frame — exactly what
-the Fusion post does. RRF has no `G68.2`, so `twp` is not an option, and `post_transform`
-is declared upstream but unimplemented. (Note RRF's `G68` is a 2D rotation about Z, used
+`kinematics.rotation_strategy` is `post_transform` (shown as "Post transform" in the
+Machine Editor). FreeCAD emits a plain `G0 A<angle>` with the path already rotated into
+the machine frame — exactly what the Fusion post does — and expects nothing on the control
+to follow the table, which holds because work zero sits on the rotary centreline. RRF has
+no `G68.2`, so `twp` is not an option. (Note RRF's `G68` is a 2D rotation about Z, used
 for tramming compensation — not a tilted work plane.)
+
+**The rotary definitions need FreeCAD 26.3 or a weekly build from 2026-12-09 or later.**
+Earlier builds, 26.3rc1 to rc3 included, refuse to post a tilted operation with
+`post_transform`. If you are stuck on one of them, set the Rotation Strategy to DWO: the
+G-code is the same. Definitions copied before this change use DWO too. Under DWO, FreeCAD
+26.3 warns that the machine's Post-Rotary Move is empty; MillenniumOS needs nothing there,
+so switch those definitions to Post transform rather than filling it in.
 
 `pre_rotary_move` is `G53 G0 Z0`, so Z retracts to machine zero before any rotation. **No
 X retract is set.** The Fusion post defaults its X retract to disabled too, and a safe X

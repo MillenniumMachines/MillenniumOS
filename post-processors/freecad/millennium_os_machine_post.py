@@ -256,6 +256,15 @@ def rrf_safe_string(s):
 class MillenniumOSMachine(PostProcessor):
     """MillenniumOS post processor using the machine-based flow."""
 
+    # How a tilted work plane is posted. Both write G0 A<angle> and the path
+    # rotated into the machine frame. Post transform says that nothing on the
+    # control follows the table, which is true of MillenniumOS: work zero sits
+    # on the rotary centreline. FreeCAD 26.3 and the weeklies from 2026.12.09
+    # accept it, and warn under DWO that the Post-Rotary Move is empty; earlier
+    # builds (26.3rc1 to rc3) refuse it. DWO stays for definitions made before
+    # the rotary definitions moved to post transform.
+    ROTATION_STRATEGIES = ("dwo", "post_transform")
+
     # ------------------------------------------------------------------
     # Property schema
     # ------------------------------------------------------------------
@@ -1207,7 +1216,7 @@ class MillenniumOSMachine(PostProcessor):
                             "CAM",
                             "The machine has rotary axes but declares no rotation "
                             "strategy, so an operation on a tilted work plane cannot "
-                            "be posted. Set it to DWO in the Machine Editor.",
+                            "be posted. Set it to Post transform in the Machine Editor.",
                         ),
                     )
                 )
