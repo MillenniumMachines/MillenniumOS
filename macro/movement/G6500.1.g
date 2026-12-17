@@ -91,51 +91,33 @@ while { iterations < var.numPoints - 1 }
     set var.probePoints[var.pointNo][0][0] = { var.sX, var.sY, param.Z }
     set var.probePoints[var.pointNo][0][1] = { var.sX + (var.bR + var.overtravel) * cos(var.probeAngle), var.sY + (var.bR + var.overtravel) * sin(var.probeAngle), param.Z }
 
-; Call G6513 to probe the points
-G6513 I{var.probeId} P{var.probePoints} S{var.safeZ} D1 H1
+; Call G6513 to probe the points. C0 returns the touch positions
+; without the tool radius and deflection applied, because G6513
+; would apply them along our approach lines. Those only point at
+; the wall of the bore if we started exactly on center.
+G6513 I{var.probeId} P{var.probePoints} S{var.safeZ} D1 H1 C0
 
-; Extract the compensated probe points from G6513's output
+; Extract the probed points from G6513's output
 var result = { global.mosMI }
-var pXY = { vector(3, null) }
+var pX = { vector(3, null) }
+var pY = { vector(3, null) }
 
-; Get the probed points from each surface
+; Get the probed point from each surface
 while { iterations < #var.result }
-    set var.pXY[iterations] = { var.result[iterations][0][0][0], var.result[iterations][0][0][1] }
+    set var.pX[iterations] = { var.result[iterations][0][0][0] }
+    set var.pY[iterations] = { var.result[iterations][0][0][1] }
 
-; Calculate the slopes, midpoints, and perpendicular bisectors
-var sM1 = { (var.pXY[1][1] - var.pXY[0][1]) / (var.pXY[1][0] - var.pXY[0][0]) }
-var sM2 = { (var.pXY[2][1] - var.pXY[1][1]) / (var.pXY[2][0] - var.pXY[1][0]) }
+; Fit a circle to the points, with the tool radius and deflection
+; applied along each radius. The wall is on the outside of each touch.
+M98 P"mos/circle-fit.g" X{var.pX} Y{var.pY} S1
 
-; Validate the slopes
-if { isnan(var.sM1) || isnan(var.sM2) }
-    abort { "Could not calculate bore center position!" }
-
-var m1X = { (var.pXY[1][0] + var.pXY[0][0]) / 2 }
-var m1Y = { (var.pXY[1][1] + var.pXY[0][1]) / 2 }
-var m2X = { (var.pXY[2][0] + var.pXY[1][0]) / 2 }
-var m2Y = { (var.pXY[2][1] + var.pXY[1][1]) / 2 }
-
-var pM1 = { -1 / var.sM1 }
-var pM2 = { -1 / var.sM2 }
-
-if { var.pM1 == var.pM2 }
-    abort { "Could not calculate bore center position!" }
-
-; Solve the equations of the lines formed by the perpendicular bisectors to find the circumcenter X,Y
-var cX = { (var.pM2 * var.m2X - var.pM1 * var.m1X + var.m1Y - var.m2Y) / (var.pM2 - var.pM1) }
-var cY = { var.pM1 * (var.cX - var.m1X) + var.m1Y }
-
-; Calculate the radii from the circumcenter to each of the probed points
-var r1 = { sqrt(pow((var.pXY[0][0] - var.cX), 2) + pow((var.pXY[0][1] - var.cY), 2)) }
-var r2 = { sqrt(pow((var.pXY[1][0] - var.cX), 2) + pow((var.pXY[1][1] - var.cY), 2)) }
-var r3 = { sqrt(pow((var.pXY[2][0] - var.cX), 2) + pow((var.pXY[2][1] - var.cY), 2)) }
-
-; Calculate the average radius
-var avgR = { (var.r1 + var.r2 + var.r3) / 3 }
+var cX = { global.mosMI[0] }
+var cY = { global.mosMI[1] }
+var rad = { global.mosMI[2] }
 
 ; Update global vars for correct workplace
 set global.mosWPCtrPos[var.workOffset]   = { var.cX, var.cY }
-set global.mosWPRad[var.workOffset]      = { var.avgR }
+set global.mosWPRad[var.workOffset]      = { var.rad }
 
 ; Move to the calculated center of the bore
 G6550 I{var.probeId} X{var.cX} Y{var.cY}

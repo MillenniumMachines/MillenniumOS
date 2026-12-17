@@ -136,14 +136,18 @@ Executes `G6500.1` with the relevant parameters to run the actual probe.
 Calculates the center of a bore and its radius, by running 3 probes outwards from the chosen starting position towards the edge of the bore. The overtravel is added to the radius of the bore and this sets the distance moved from the
 center point in each of the 3 directions before the probe cycle will error if it does not trigger.
 
+The tool radius and deflection are applied along each touch's radius from the fitted center (`mos/circle-fit.g`), so the result does not depend on how close to the center the starting position is.
+
 #### `G6501` - BOSS
 
 Guided boss probe, prompts the user for approximate diameter, clearance, overtravel, approximate center position and probe depth.
 Executes `G6501.1` with the relevant parameters to run the actual probe.
 
-##### `G501.1` - BOSS - EXECUTE
+##### `G6501.1` - BOSS - EXECUTE
 
 Calculates the center of a boss and its radius, by running 3 probes inwards towards the operator-chosen center of the bore. The overtravel is subtracted from the radius of the boss to identify the target location of each probe, and the clearance is added to the radius of the boss to identify the starting locations.
+
+As with `G6500.1`, the tool radius and deflection are applied along each touch's radius from the fitted center.
 
 #### `G6502` - RECTANGLE POCKET
 
