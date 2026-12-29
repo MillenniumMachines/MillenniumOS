@@ -198,6 +198,8 @@ Guided single surface probe, which prompts the user for a starting location, ove
 
 Calculates the X, Y or Z co-ordinate of a surface using the provided starting location, surface number, probing distance and depth.
 
+Probing Z keeps the rotation angle stored for the WCS by an earlier X/Y probe cycle. Probing X or Y clears it.
+
 #### `G6511` - PROBE REFERENCE SURFACE
 
 Probes the touch probe reference surface in Z, and sets the touch probe activation point. Will be called automatically when changing to the touch probe with the feature enabled.
