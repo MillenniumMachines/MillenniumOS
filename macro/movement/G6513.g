@@ -61,6 +61,8 @@
 ;    S<safe-z>                    - Safe Z position to return to between surfaces
 ;    D1                           - Do not move to safe height after each probe
 ;    H1                           - Do not move to safe height after each surface
+;    C0                           - Do not compensate for tool radius and deflection,
+;                                   return the touch positions as they were probed
 ;
 ; Remove I<N> from any calls to this macro to run the guided manual jogging process.
 
@@ -89,6 +91,7 @@ var probe               = { exists(param.I) ? param.I : null}
 var manualProbe         = { var.probe == null }
 var retractAfterPoint   = { !exists(param.D) || param.D != 1 }
 var retractAfterSurface = { !exists(param.H) || param.H != 1 }
+var compensate          = { !exists(param.C) || param.C != 0 }
 
 ; Use absolute positions in mm and feeds in mm/min
 G90
@@ -234,8 +237,9 @@ while { iterations < #param.P }
 ; We use the calculated approach and surface angles to adjust the
 ; probed points based on the tool radius and deflection.
 
-; Iterate over all the probed surfaces
-while { iterations < #var.pSfc }
+; Iterate over all the probed surfaces.
+; With C0 this is skipped, and the caller compensates the points itself.
+while { var.compensate && iterations < #var.pSfc }
     var surfaceNo = { iterations }
     var surfacePoints = { var.pSfc[iterations][0] }
 
