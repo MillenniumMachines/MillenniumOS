@@ -247,8 +247,10 @@ if { var.pFull }
     ; Calculate the rotation based on the length of the surface.
     ; Longer surfaces are more likely to be accurate due to the
     ; distance between the probe points.
-    ; If the Y surface is longer, no adjustment is necessary.
-    ; If the X surface is longer, we need to subtract 90 degrees
+    ; Surface 1 is probed in X, so it runs along Y and is fY long.
+    ; Surface 2 is probed in Y, so it runs along X and is fX long.
+    ; If surface 2 is longer, no adjustment is necessary.
+    ; If surface 1 is longer, we need to subtract 90 degrees
     ; from the angle.
 
     ; Example values:
@@ -257,7 +259,7 @@ if { var.pFull }
     ;  Front Right: var.aX: 90.08710 var.aY: -179.9480591
     ;  Back Right: var.aX: -89.9101028 var.aY: -179.9532471
 
-    var aR = { (var.fX > var.fY) ? var.rSfc1 - (pi/2) : var.rSfc2 }
+    var aR = { (var.fX > var.fY) ? var.rSfc2 : var.rSfc1 - (pi/2) }
 
     ; Reduce the angle to below +/- 45 degrees (pi/4 radians)
     while { var.aR > pi/4 || var.aR < -pi/4 }
@@ -305,25 +307,13 @@ if { var.pFull }
 
     ; Calculate the center of the workpiece based on the corner position,
     ; the width and height of the workpiece and the rotation.
+    ; Take the distance from the corner to the center along the
+    ; workpiece's own axes first, signs included, and then rotate it.
+    var hX = { (param.N == 0 || param.N == 3) ? var.fX/2 : -var.fX/2 }
+    var hY = { (param.N == 0 || param.N == 1) ? var.fY/2 : -var.fY/2 }
 
-    var cDistX = { (var.fX/2) * cos(-var.aR) - (var.fY/2) * sin(-var.aR) }
-    var cDistY = { (var.fX/2) * sin(-var.aR) + (var.fY/2) * cos(-var.aR) }
-
-    var ctrX = { var.cX }
-    var ctrY = { var.cY }
-
-    if { param.N == 0 }
-        set var.ctrX = { var.ctrX + var.cDistX }
-        set var.ctrY = { var.ctrY + var.cDistY }
-    elif { param.N == 1 }
-        set var.ctrX = { var.ctrX - var.cDistX }
-        set var.ctrY = { var.ctrY + var.cDistY }
-    elif { param.N == 2 }
-        set var.ctrX = { var.ctrX - var.cDistX }
-        set var.ctrY = { var.ctrY - var.cDistY }
-    elif { param.N == 3 }
-        set var.ctrX = { var.ctrX + var.cDistX }
-        set var.ctrY = { var.ctrY - var.cDistY }
+    var ctrX = { var.cX + var.hX * cos(var.aR) - var.hY * sin(var.aR) }
+    var ctrY = { var.cY + var.hX * sin(var.aR) + var.hY * cos(var.aR) }
 
     set global.mosWPCtrPos[var.workOffset] = { var.ctrX, var.ctrY }
 
