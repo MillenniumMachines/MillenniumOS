@@ -20,6 +20,15 @@ while { iterations < limits.workplaces }
 
 echo >>{var.restoreFile} ""
 
+; Save the probed rotation of each WCS as well, so M5011 can still
+; apply it. This includes null, so loading the restore point clears
+; the rotation of a WCS that had none when it was saved.
+echo >>{var.restoreFile} { "; Restore Probed Rotation" }
+while { iterations < limits.workplaces }
+    echo >>{var.restoreFile} { "set global.mosWPDeg[" ^ iterations ^ "] = " ^ global.mosWPDeg[iterations] }
+
+echo >>{var.restoreFile} ""
+
 ; Save toolsetter activation point if touch probe is enabled
 if { global.mosFeatTouchProbe && global.mosTSAP != null }
     echo >>{var.restoreFile} { "; Restore Touch Probe Activation Point" }
