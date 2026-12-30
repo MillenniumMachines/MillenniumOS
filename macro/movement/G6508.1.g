@@ -316,25 +316,13 @@ if { var.pFull }
 
     ; Calculate the center of the workpiece based on the corner position,
     ; the width and height of the workpiece and the rotation.
+    ; Take the distance from the corner to the center along the
+    ; workpiece's own axes first, signs included, and then rotate it.
+    var hX = { (param.N == 0 || param.N == 3) ? var.fX/2 : -var.fX/2 }
+    var hY = { (param.N == 0 || param.N == 1) ? var.fY/2 : -var.fY/2 }
 
-    var cDistX = { (var.fX/2) * cos(-var.aR) - (var.fY/2) * sin(-var.aR) }
-    var cDistY = { (var.fX/2) * sin(-var.aR) + (var.fY/2) * cos(-var.aR) }
-
-    var ctrX = { var.cX }
-    var ctrY = { var.cY }
-
-    if { param.N == 0 }
-        set var.ctrX = { var.ctrX + var.cDistX }
-        set var.ctrY = { var.ctrY + var.cDistY }
-    elif { param.N == 1 }
-        set var.ctrX = { var.ctrX - var.cDistX }
-        set var.ctrY = { var.ctrY + var.cDistY }
-    elif { param.N == 2 }
-        set var.ctrX = { var.ctrX - var.cDistX }
-        set var.ctrY = { var.ctrY - var.cDistY }
-    elif { param.N == 3 }
-        set var.ctrX = { var.ctrX + var.cDistX }
-        set var.ctrY = { var.ctrY - var.cDistY }
+    var ctrX = { var.cX + var.hX * cos(var.aR) - var.hY * sin(var.aR) }
+    var ctrY = { var.cY + var.hX * sin(var.aR) + var.hY * cos(var.aR) }
 
     set global.mosWPCtrPos[var.workOffset] = { var.ctrX, var.ctrY }
 
