@@ -247,8 +247,10 @@ if { var.pFull }
     ; Calculate the rotation based on the length of the surface.
     ; Longer surfaces are more likely to be accurate due to the
     ; distance between the probe points.
-    ; If the Y surface is longer, no adjustment is necessary.
-    ; If the X surface is longer, we need to subtract 90 degrees
+    ; Surface 1 is probed in X, so it runs along Y and is fY long.
+    ; Surface 2 is probed in Y, so it runs along X and is fX long.
+    ; If surface 2 is longer, no adjustment is necessary.
+    ; If surface 1 is longer, we need to subtract 90 degrees
     ; from the angle.
 
     ; Example values:
@@ -257,7 +259,7 @@ if { var.pFull }
     ;  Front Right: var.aX: 90.08710 var.aY: -179.9480591
     ;  Back Right: var.aX: -89.9101028 var.aY: -179.9532471
 
-    var aR = { (var.fX > var.fY) ? var.rSfc1 - (pi/2) : var.rSfc2 }
+    var aR = { (var.fX > var.fY) ? var.rSfc2 : var.rSfc1 - (pi/2) }
 
     ; Reduce the angle to below +/- 45 degrees (pi/4 radians)
     while { var.aR > pi/4 || var.aR < -pi/4 }
