@@ -55,6 +55,10 @@ global mosTCS = null
 ; resume.g use this to put the rotation back.
 global mosRot = null
 
+; Whether mosRot was applied by a job. An aborted job runs neither
+; stop.g nor cancel.g, so start.g clears what it left behind.
+global mosRotJob = false
+
 ; Clearance distance in mm. This is a static number that
 ; we add to operator-provided values to make sure we can
 ; move down to a probing location before starting the probing

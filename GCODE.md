@@ -52,7 +52,7 @@ M5011 W0
 
 Looks up stored rotation values from WCS details and if a rotation value is given, will prompt the operator to apply it as a rotation compensation value using the inbuilt `G68` command.
 
-The applied rotation stays in force for the rest of the job. `G27` and tool length probing cancel it while they move in machine co-ordinates, and it is restored at the end of each tool change in the job (`tpost.g`) and when a paused job resumes (`resume.g`). A tool change made while the job is paused leaves it off until the job resumes. Finishing or cancelling the job, answering No to the prompt, or running _Disable Rotation Compensation_ clears it.
+The applied rotation stays in force for the rest of the job. `G27` and tool length probing cancel it while they move in machine co-ordinates, and it is restored at the end of each tool change in the job (`tpost.g`) and when a paused job resumes (`resume.g`). A tool change made while the job is paused leaves it off until the job resumes. Finishing or cancelling the job, answering No to the prompt, or running _Disable Rotation Compensation_ clears it. If a job is aborted, its rotation is cleared at the next tool change or when the next job starts (`start.g`).
 
 ### `M6515` - CHECK CO-ORDINATES ARE WITHIN MACHINE LIMITS
 

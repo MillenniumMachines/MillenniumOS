@@ -11,6 +11,7 @@ if { global.mosRot == null }
 
 ; Only restore during a job. A job that ends with an abort runs
 ; neither stop.g nor cancel.g, so mosRot can be left over from it.
+; If another job starts first, start.g clears it.
 if { job.file.fileName == null }
     set global.mosRot = null
     M99
