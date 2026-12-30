@@ -279,33 +279,24 @@ if { var.pFull }
     var x4 = { var.pSfc2[1][0] }
     var y4 = { var.pSfc2[1][1] }
 
-    ; Calculate the gradients (slopes) of the lines
-    var m1 = { (var.y2 - var.y1) / (var.x2 - var.x1) }
-    var m2 = { (var.y4 - var.y3) / (var.x4 - var.x3) }
+    ; Treat each surface as a line from its first point:
+    ;   Surface 1 (probed in X): x = x1 + k1 * (y - y1)
+    ;   Surface 2 (probed in Y): y = y3 + k2 * (x - x3)
+    ; Both slopes are close to 0 when the workpiece is nearly square to
+    ; the machine. Don't use dy/dx for surface 1: it's almost vertical, so
+    ; that slope is huge and y = m * x + c loses up to tenths of a mm in
+    ; RRF's 32-bit floats.
+    var k1 = { (var.x2 - var.x1) / (var.y2 - var.y1) }
+    var k2 = { (var.y4 - var.y3) / (var.x4 - var.x3) }
 
-    ; Calculate the y-intercepts of the lines
-    var c1 = { !isnan(var.m1) ? var.y1 - (var.m1 * var.x1) : 0 }
-    var c2 = { !isnan(var.m2) ? var.y3 - (var.m2 * var.x3) : 0 }
-
-    var xIntersect = { null }
-    var yIntersect = { null }
-
-    ; Calculate the intersection point (x, y)
-    if { isnan(var.m1) || isnan(var.m2) }
-        ; One of the lines is vertical
-        set var.xIntersect = { isnan(var.m1) ? var.x1 : var.x3 }
-        set var.yIntersect = { isnan(var.m1) ? (var.m2 * var.xIntersect + var.c2) : (var.m1 * var.xIntersect + var.c1) }
-    elif { var.m1 == 0 || var.m2 == 0 }
-        ; One of the lines is horizontal
-        set var.yIntersect = { var.m1 == 0 ? var.y1 : var.y3 }
-        set var.xIntersect = { var.m1 == 0 ? ((var.yIntersect - var.c2) / var.m2) : ((var.yIntersect - var.c1) / var.m1) }
-    else
-        ; General case
-        set var.xIntersect = { (var.c2 - var.c1) / (var.m1 - var.m2) }
-        set var.yIntersect = { (var.m1 * var.xIntersect) + var.c1 }
+    ; Calculate the intersection point (x, y), using the distance
+    ; along Y from the first point of surface 1 to the corner.
+    var dY = { ((var.y3 - var.y1) + var.k2 * (var.x1 - var.x3)) / (1 - var.k1 * var.k2) }
+    var xIntersect = { var.x1 + var.k1 * var.dY }
+    var yIntersect = { var.y1 + var.dY }
 
     ; RRF does weird things when given NaN values.
-    if { isnan(var.xIntersect) || isnan(var.yIntersect) || var.xIntersect == null || var.yIntersect == null }
+    if { isnan(var.xIntersect) || isnan(var.yIntersect) }
         abort { "Could not calculate intersection point!" }
 
     ; Set the corner position
