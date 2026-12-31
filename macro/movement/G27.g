@@ -11,6 +11,13 @@
 if { !inputs[state.thisInput].active }
     M99
 
+; Cancel rotation compensation before moving in machine
+; co-ordinates. RRF does not rotate G53 moves, but under G68
+; it rebuilds X and Y from the rotated position, so the Z move
+; below would move X and Y as well. tpost.g and resume.g put
+; back the rotation that M5011 applied (global.mosRot).
+G69
+
 ; Use absolute positions in mm
 G90
 G21

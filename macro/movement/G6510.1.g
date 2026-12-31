@@ -40,8 +40,10 @@ if { global.mosPTID != state.currentTool }
     abort { "Must run T" ^ global.mosPTID ^ " to select the probe tool before probing!" }
 
 ; Reset stored values that we're going to overwrite -
-; surface and rotation
-M5010 W{var.workOffset} R40
+; the surface and, for X or Y, the rotation. A Z probe
+; can't change the rotation, so it keeps the angle found
+; by an earlier X/Y probe cycle.
+M5010 W{var.workOffset} R{(param.H == 4) ? 8 : 40}
 
 ; Get current machine position on Z
 M5000 P1 I2

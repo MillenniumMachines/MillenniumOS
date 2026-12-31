@@ -163,12 +163,14 @@ G6513 I{var.pID} D1 H0 P{var.surface1, var.surface2} S{var.safeZ}
 
 var pSfcX = { global.mosMI }
 
-; Surface angles
-var dXAngleDiff = { degrees(abs(mod(var.pSfcX[0][2] - var.pSfcX[1][2], pi))) }
+; Slope of each X surface: how far it moves in X per mm of Y.
+; This is 0 for a surface that is square to the machine.
+var kX1 = { (var.pSfcX[0][0][1][0] - var.pSfcX[0][0][0][0]) / (var.pSfcX[0][0][1][1] - var.pSfcX[0][0][0][1]) }
+var kX2 = { (var.pSfcX[1][0][1][0] - var.pSfcX[1][0][0][0]) / (var.pSfcX[1][0][1][1] - var.pSfcX[1][0][0][1]) }
+var kX = { (var.kX1 + var.kX2) / 2 }
 
-; Normalise the angle difference to be between 0 and 90 degrees
-if { var.dXAngleDiff > pi/2 }
-    set var.dXAngleDiff = { pi - var.dXAngleDiff }
+; Angle between the 2 X surfaces, in degrees
+var dXAngleDiff = { degrees(abs(atan(var.kX1) - atan(var.kX2))) }
 
 ; Make sure X surfaces are suitably parallel
 if { var.dXAngleDiff > global.mosAngleTol }
@@ -217,12 +219,14 @@ G6513 I{var.pID} D1 H0 P{var.surface1, var.surface2} S{var.safeZ}
 
 var pSfcY = { global.mosMI }
 
-; Surface angles
-var dYAngleDiff = { degrees(abs(mod(var.pSfcY[0][2] - var.pSfcY[1][2], pi))) }
+; Slope of each Y surface: how far it moves in Y per mm of X.
+; This is 0 for a surface that is square to the machine.
+var kY1 = { (var.pSfcY[0][0][1][1] - var.pSfcY[0][0][0][1]) / (var.pSfcY[0][0][1][0] - var.pSfcY[0][0][0][0]) }
+var kY2 = { (var.pSfcY[1][0][1][1] - var.pSfcY[1][0][0][1]) / (var.pSfcY[1][0][1][0] - var.pSfcY[1][0][0][0]) }
+var kY = { (var.kY1 + var.kY2) / 2 }
 
-; Normalise the angle difference to be between 0 and 90 degrees
-if { var.dYAngleDiff > pi/2 }
-    set var.dYAngleDiff = { pi - var.dYAngleDiff }
+; Angle between the 2 Y surfaces, in degrees
+var dYAngleDiff = { degrees(abs(atan(var.kY1) - atan(var.kY2))) }
 
 ; Make sure X surfaces are suitably parallel
 if { var.dYAngleDiff > global.mosAngleTol }
@@ -262,11 +266,21 @@ var topMidpoint = { (var.pSfcY[1][0][0][1] + var.pSfcY[1][0][1][1]) / 2 }
 ; Calculate center Y as midpoint between bottom and top surfaces
 set var.sY = { (var.bottomMidpoint + var.topMidpoint) / 2 }
 
-; TODO: These are the center points between the locations we probed, but
-; that doesn't mean they're the center of the block, as our probe
-; points are not necessarily centred on the block.
-; We need to calculate a block corner and then find the center point
-; from that.
+; The X surfaces were probed around the start position in Y, which is
+; not exactly the middle of the block. If the block is rotated, var.sX is
+; only right at that height in Y. So treat each pair of surfaces as a
+; centre line, and find where the 2 lines cross:
+;   between the X surfaces: x = mXx + kX * (y - mXy)
+;   between the Y surfaces: y = mYy + kY * (x - mYx)
+var mXx = { var.sX }
+var mXy = { (var.pSfcX[0][0][0][1] + var.pSfcX[0][0][1][1] + var.pSfcX[1][0][0][1] + var.pSfcX[1][0][1][1]) / 4 }
+var mYx = { (var.pSfcY[0][0][0][0] + var.pSfcY[0][0][1][0] + var.pSfcY[1][0][0][0] + var.pSfcY[1][0][1][0]) / 4 }
+var mYy = { var.sY }
+
+; Distance in Y from the middle of the X touches to the centre
+var dY = { ((var.mYy - var.mXy) + var.kY * (var.mXx - var.mYx)) / (1 - var.kX * var.kY) }
+set var.sX = { var.mXx + var.kX * var.dY }
+set var.sY = { var.mXy + var.dY }
 
 ; Set the centre of the block
 set global.mosWPCtrPos[var.workOffset] = { var.sX, var.sY }
@@ -290,12 +304,12 @@ G6550 I{var.pID} X{var.sX} Y{var.sY}
 ; Calculate the rotation of the block against the X axis.
 ; After the checks above, we know the block is rectangular,
 ; within our threshold for squareness, but it might still be
-; rotated in relation to our axes. At this point, the angle
-; of the entire block's rotation can be assumed to be the angle
-; of the first surface on the longest edge of the block.
+; rotated in relation to our axes. We use the average of the 2
+; longest surfaces, because a touch error changes the angle less
+; when the touches are further apart.
 ; We need to normalise the rotation to be within +- 45 degrees
 
-var aR = { var.pSfcX[0][2] }
+var aR = { (var.fW > var.fL) ? atan(var.kY) : -atan(var.kX) }
 
 ; Reduce the angle to below +/- 45 degrees (pi/4 radians)
 while { var.aR > pi/4 || var.aR < -pi/4 }
