@@ -812,6 +812,15 @@ class MillenniumOSMachine(PostProcessor):
         return height
 
     @staticmethod
+    def _tool_change_next(items):
+        """True if a tool change comes before the next operation in `items`."""
+        for item in items:
+            item_type = getattr(item, "item_type", None)
+            if item_type in ("tool_controller", "operation"):
+                return item_type == "tool_controller"
+        return False
+
+    @staticmethod
     def _delay_leading_z(commands, height=None):
         """Defer a leading Z move until after the first XY move, unless it goes up.
 
@@ -896,13 +905,18 @@ class MillenniumOSMachine(PostProcessor):
 
         The tool is parked high after a change to another tool, and after a rotary
         index whose Pre-Rotary Move retracts it. Elsewhere its height is the last Z.
+
+        FreeCAD follows every WCS but the first with a move down to clearance height. That
+        comes after the park and the probing, so before a tool change it would only take the
+        old tool or the touch probe down there first, and it is dropped. Without a tool
+        change it stays: the probe may stand lower than that.
         """
         super()._expand_xy_before_z(postables)
 
         for _, sublist in postables:
             height = None
             tool = None
-            for item in sublist:
+            for index, item in enumerate(sublist):
                 item_type = getattr(item, "item_type", None)
                 if item_type == "tool_controller":
                     # A T for the loaded tool, to change its speed, moves nothing
@@ -911,8 +925,13 @@ class MillenniumOSMachine(PostProcessor):
                         height = PARKED
                     tool = number
                 elif item_type == "fixture":
-                    # FreeCAD follows every WCS but the first with a move down to clearance
-                    height = self._height_after(item.path.Commands, PARKED)
+                    commands = list(item.path.Commands)
+                    if self._tool_change_next(sublist[index + 1:]):
+                        kept = [c for c in commands if c.Name not in RAPID_MOVES]
+                        if kept != commands:
+                            item.path = Path.Path(kept)
+                            commands = kept
+                    height = self._height_after(commands, PARKED)
                     tool = None  # probing changes to the touch probe
                 elif item_type == "rotation" and self.values.get("PRE_ROTARY_MOVE"):
                     height = PARKED
