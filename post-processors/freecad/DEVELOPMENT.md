@@ -23,8 +23,9 @@ The FreeCAD `PostProcessor` base class handles these features through the machin
 - `_convert_spindle_command` adds the `.9` wait suffix so RRF blocks until the spindle reaches speed.
 - `_convert_dwell` emits `G4 P` as `G4 S`. FreeCAD's `P` is in seconds, but RRF reads `G4 P` as milliseconds. This matters for translated `G82` cycles and for a non-zero `toolhead_wait` or `coolant_delay`.
 - `_convert_fixture` parks before a WCS change, then optionally probes and emits M5011.
+- `_check_spindle_started` refuses an operation that would move with the spindle stopped, unless `allow_zero_rpm` is on: a tool controller without a speed, or a WCS change after the tool change, where `G27` and `G6600` stop the spindle and FreeCAD writes no new tool change. The legacy post refuses the same jobs.
 - `_convert_coolant_command` labels coolant commands inserted by FreeCAD.
-- `_delay_leading_z`, called from `_expand_xy_before_z`, moves a leading Z-only approach after the first XY move.
+- `_delay_leading_z`, called from `_expand_xy_before_z`, moves a leading Z-only approach after the first XY move, unless it goes up.
 - `get_sanity_checks` warns about rotary axes without a rotation strategy or with a wrapping wrap strategy, Rotary Surface in Surface Speed feed mode, multiple spindles, and disabled version checks.
 - `convert_command_to_gcode` writes each run of G1 moves that turn a rotary axis in `G93`, and switches back to `G94` before any other command except a comment; `_convert_item_commands` does the same before a literal G-code item. After the switch back the next feed move restates F, because RRF keeps no units-per-minute F through `G93`. See "Inverse-time feed" below.
 - `_check_rotary_limits` refuses a move to a rotary angle outside the machine definition's limits, and `_check_rotary_feed_modes` refuses Rotary Surface in Surface Speed feed mode.
@@ -37,13 +38,17 @@ Compatibility fixes:
 - `_convert_rapid_move` removes `F` from `G0` and drops rapid moves whose axes were all deduplicated. The base class's `F_FOR_RAPID_MOVES` check is unreachable when `output.duplicates.parameters` is false.
 - `_convert_arc_move` removes zero-valued `I`/`J`/`K` offsets, matching legacy output.
 - `_convert_modal_command` drops `G80`, `G98`, and `G99`. RRF treats `G83` as one-shot with an explicit `R`; MillenniumOS does not support `G98` or `G99`.
-- `_expand_xy_before_z` calls the base implementation first. The base decomposes combined XYZ moves but does not reorder FreeCAD's usual two-move approach, which `_delay_leading_z` handles.
+- `_expand_xy_before_z` calls the base implementation first. In 26.3 the base only decomposes a combined XYZ move that comes first after a tool change; `_delay_leading_z` handles the rest. See "Approach ordering".
 
 ## Approach ordering
 
 FreeCAD commonly emits `G0 Z5` followed by `G0 X.. Y..`. After a tool change, the machine is parked above the toolsetter. Descending before traversing can send the XY move through the toolsetter, so the post defers the leading pure-Z move until after the first XY move.
 
-Only pure-Z moves are deferred; legacy also deferred combined XYZ moves. Any deferred move left at the end of an operation is emitted rather than dropped. The reorder runs during expansion, before axis-word deduplication, and applies regardless of `xy_before_z_after_tool_change`.
+FreeCAD 26.3 follows the `G0 Z5` of some operations (Adaptive with a helix entry, Facing) with a combined `G0 X.. Y.. Z5`. Its own `xy_before_z_after_tool_change` only looks at the first move, so that rapid would drop on a diagonal from over the toolsetter. The post splits it into XY and then Z when it goes down. The tool counts as parked high after a change to another tool, after the first WCS (FreeCAD follows later ones with its own move down), and after a rotary index with a Pre-Rotary Move. Elsewhere `_height_after` takes its height from the last Z, or from a drill cycle's `R`. A combined rapid from a lower or unknown height stays whole. FreeCAD #34783 (weekly-2026.12.23, not in 26.3) splits it after a tool change, but not after a rotary index.
+
+A leading Z that goes up keeps FreeCAD's order. If the next operation with the same tool has a higher clearance height, for example over a clamp, the tool rises first and then crosses. The legacy post crosses at the old height.
+
+Any deferred move left at the end of an operation is emitted rather than dropped. The reorder runs during expansion, before axis-word deduplication, and applies regardless of `xy_before_z_after_tool_change`.
 
 ## Inverse-time feed
 

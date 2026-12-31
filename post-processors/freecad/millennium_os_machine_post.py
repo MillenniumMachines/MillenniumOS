@@ -91,6 +91,7 @@ COOLANT_LABELS = {
     "M09": "Coolant off",
 }
 
+TOOL_CHANGE = ("M6", "M06")
 SPINDLE_START = ("M3", "M03", "M4", "M04")
 SPINDLE_STOP = ("M5", "M05")
 SPINDLE_WAIT_SUFFIX = ".9"
@@ -105,6 +106,11 @@ MOVE_COMMANDS = (
     "G0", "G00", "G1", "G01", "G2", "G02", "G3", "G03",
     "G73", "G81", "G82", "G83",
 )
+RAPID_MOVES = ("G0", "G00")
+CANNED_CYCLES = ("G73", "G81", "G82", "G83")
+
+# Tool height for the approach reordering where the tool is parked: above any Z a job uses.
+PARKED = float("inf")
 
 # Inverse-time feed for G1 moves that turn a rotary axis, such as FreeCAD's Rotary Surface
 # operation. Whenever X, Y or Z moves, RRF applies a units-per-minute F to the linear distance
@@ -629,6 +635,54 @@ class MillenniumOSMachine(PostProcessor):
             obj = None if isinstance(base, (list, tuple)) else base
         return obj
 
+    def _check_spindle_started(self, postables):
+        """Refuse an operation that would move with the spindle stopped.
+
+        Allow Zero RPM turns this off, for a drag knife. The spindle is stopped by a tool
+        controller without a speed, and by a WCS change after the tool change: the park
+        (G27) that _convert_fixture() writes stops it, and probing (G6600) can also leave
+        the touch probe in it. FreeCAD writes no new tool change for either.
+        """
+        if self.values.get("ALLOW_ZERO_RPM"):
+            return
+
+        probes = self.values.get("PROBE_MODE") == PROBE.ON_CHANGE
+        wcs_selected = False
+        for _, sublist in postables:
+            started = False
+            reason = "Nothing before it starts the spindle."
+            for item in sublist:
+                path = getattr(item, "path", None)
+                for command in path.Commands if path else ():
+                    name = command.Name
+                    if name in WCS_OFFSETS:
+                        if wcs_selected or probes:
+                            started = False
+                            reason = (
+                                f"The change to {name} before it stops the spindle, and nothing "
+                                "starts it again. Set the job's output to be ordered by Fixture. "
+                                "If it already is, post one WCS at a time."
+                            )
+                        wcs_selected = True
+                    elif name in TOOL_CHANGE:
+                        started = False
+                        reason = (
+                            f"{item.label} has no spindle speed, or its tool has no spindle "
+                            "direction. If that is intended, as for a drag knife, turn on Allow "
+                            "Zero RPM in the machine definition."
+                        )
+                    elif name in SPINDLE_START and command.Parameters.get("S", 0) > 0:
+                        started = True
+                    elif name in SPINDLE_STOP:
+                        started = False
+                        reason = f"{item.label} stops the spindle, and nothing starts it again."
+                    elif (
+                        name in MOVE_COMMANDS and not started and item.item_type == "operation"
+                    ):
+                        raise ValueError(
+                            f"Spindle not started before operation {item.label}. {reason}"
+                        )
+
     def _expand_prefix(self, postables):
         """Prepend MillenniumOS job setup ahead of the standard preamble.
 
@@ -651,6 +705,7 @@ class MillenniumOSMachine(PostProcessor):
         self._used_wcs = self._collect_used_wcs(postables)
         self._check_rotary_feed_modes(postables)
         self._reverse_rotary_surface(postables)
+        self._check_spindle_started(postables)
 
         lines: List[str] = []
 
@@ -743,8 +798,22 @@ class MillenniumOSMachine(PostProcessor):
     # ------------------------------------------------------------------
 
     @staticmethod
-    def _delay_leading_z(commands):
-        """Defer a leading Z-only move until after the first XY move.
+    def _height_after(commands, height):
+        """The Z the tool stands at after `commands`: a Z in the WCS, PARKED, or None if unknown."""
+        for command in commands:
+            params = command.Parameters
+            if command.Name in ("G27", "G28", "G30", "G53"):
+                height = None  # machine coordinates, or a macro
+            elif command.Name in CANNED_CYCLES:
+                # G99 ends at R and G98 at or above it. Z is the bottom of the hole.
+                height = params.get("R")
+            elif command.Name in MOVE_COMMANDS:
+                height = params.get("Z", height)
+        return height
+
+    @staticmethod
+    def _delay_leading_z(commands, height=None):
+        """Defer a leading Z move until after the first XY move, unless it goes up.
 
         FreeCAD emits the approach as "G0 Z5" then "G0 X.. Y..". After a tool
         change MillenniumOS has parked, so the machine sits high and over the
@@ -757,10 +826,15 @@ class MillenniumOSMachine(PostProcessor):
         height and descends only once above the target. This is the legacy
         post's delayed_z / xy_seen behaviour, reset per operation.
 
-        Only pure-Z moves are deferred; anything carrying X or Y is left alone.
-        The legacy version deferred any move whose Z changed, which would also
-        swallow a combined XYZ move. Any move still held at the end of the item
-        is flushed rather than dropped.
+        `height` is where the tool stands: a Z, PARKED, or None when unknown. A
+        leading Z above it keeps FreeCAD's order, so an operation with a higher
+        clearance than the last one crosses at its own height.
+
+        FreeCAD 26.3 follows the "G0 Z5" of some operations (Adaptive with a helix
+        entry, Facing) with one "G0 X.. Y.. Z5". When that rapid goes down it is
+        split and its Z held too, or it would drop on a diagonal from over the
+        toolsetter. Otherwise it stays whole: the tool may be lower than that Z.
+        Any move still held at the end of the item is flushed rather than dropped.
         """
         result = []
         held = []
@@ -778,7 +852,18 @@ class MillenniumOSMachine(PostProcessor):
             if not xy_seen:
                 if has_xy:
                     xy_seen = True
+                    down = has_z and height is not None and params["Z"] < height
+                    if down and command.Name in RAPID_MOVES:
+                        level = {k: v for k, v in params.items() if k != "Z"}
+                        result.append(Path.Command(command.Name, level, command.Annotations))
+                        held.append(
+                            Path.Command(command.Name, {"Z": params["Z"]}, command.Annotations)
+                        )
+                    else:
+                        result.append(command)
+                elif has_z and height is not None and params["Z"] > height:
                     result.append(command)
+                    height = params["Z"]
                 elif has_z:
                     held.append(command)
                 else:
@@ -796,28 +881,49 @@ class MillenniumOSMachine(PostProcessor):
         return result
 
     def _expand_xy_before_z(self, postables):
-        """Reorder each operation's approach so the Z descent follows the XY move.
+        """Reorder each operation's approach so a Z descent follows the XY move.
 
         Runs in the expansion stage, before _optimize_duplicates_doubles(), so
         the axis-word deduplication that follows sees the final command order.
 
-        The base implementation only decomposes a *combined* XYZ move into XY
-        then Z, and only for the first move after a tool change. FreeCAD emits
-        the approach as two separate moves ("G0 Z5" then "G0 X.. Y.."), which
-        that pass leaves untouched, so the deferral here is still needed. It is
-        also applied whether or not xy_before_z_after_tool_change is set: the
-        base method is gated on that flag internally, this is not.
+        In FreeCAD 26.3 the base implementation only decomposes a *combined* XYZ
+        move into XY then Z, and only if it is the first move after a tool change.
+        FreeCAD emits the approach as "G0 Z5" and then an XY or XYZ move, which that
+        pass leaves untouched, so the deferral here is still needed. Later builds
+        (FreeCAD #34783) handle both. It is also applied whether or not
+        xy_before_z_after_tool_change is set: the base method is gated on that flag
+        internally, this is not.
+
+        The tool is parked high after a change to another tool, and after a rotary
+        index whose Pre-Rotary Move retracts it. Elsewhere its height is the last Z.
         """
         super()._expand_xy_before_z(postables)
 
         for _, sublist in postables:
+            height = None
+            tool = None
             for item in sublist:
-                if getattr(item, "item_type", None) != "operation":
+                item_type = getattr(item, "item_type", None)
+                if item_type == "tool_controller":
+                    # A T for the loaded tool, to change its speed, moves nothing
+                    number = item.data.get("tool_number")
+                    if number is None or number != tool:
+                        height = PARKED
+                    tool = number
+                elif item_type == "fixture":
+                    # FreeCAD follows every WCS but the first with a move down to clearance
+                    height = self._height_after(item.path.Commands, PARKED)
+                    tool = None  # probing changes to the touch probe
+                elif item_type == "rotation" and self.values.get("PRE_ROTARY_MOVE"):
+                    height = PARKED
+
+                if item_type != "operation":
                     continue
                 if not item.path or not item.path.Commands:
                     continue
                 commands = list(item.path.Commands)
-                reordered = self._delay_leading_z(commands)
+                reordered = self._delay_leading_z(commands, height)
+                height = self._height_after(commands, height)
                 if reordered != commands:
                     item.path = Path.Path(reordered)
 

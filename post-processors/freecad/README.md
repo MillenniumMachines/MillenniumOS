@@ -135,7 +135,7 @@ To read the firmware values, send `M208` and `M203` with no parameters in the MO
 
 ### Workflow preferences, not machine facts
 
-These sit in `postprocessor.properties` and are yours to set: `probe_mode` (`AT_START`, `ON_CHANGE`, `NONE`), `home_before_start`, `vssc` with `vssc_period` and `vssc_variance`, `output_tools`, `output_job_setup`, and `allow_zero_rpm`. The shipped values are `ON_CHANGE` probing, homing on, VSSC on at 4000 ms / 200 rpm. Change these to match your needs!
+These sit in `postprocessor.properties` and are yours to set: `probe_mode` (`AT_START`, `ON_CHANGE`, `NONE`), `home_before_start`, `vssc` with `vssc_period` and `vssc_variance`, `output_tools`, `output_job_setup`, and `allow_zero_rpm`. The shipped values are `ON_CHANGE` probing, homing on, VSSC on at 4000 ms / 200 rpm. Change these to match your needs! With `allow_zero_rpm` off, the post refuses an operation that would run with the spindle stopped; turn it on for a drag knife.
 
 One field is deliberately zero and worth understanding before changing: `toolheads[0].toolhead_wait` is `0.0` because this post emits `M3.9`, which already blocks until the spindle reaches speed. Setting it non-zero adds a `G4` dwell on top, so you would wait twice. Raise it only if your spindle genuinely does not reach speed by the time `M3.9` returns (if you've run the MOS config wizard, this should not be the case).
 
@@ -268,4 +268,4 @@ The comparison tool ignores formatting differences and compares commands and num
 
 ## Before you cut
 
-After a tool change, the post moves to XY while still at park height, then descends to clearance to avoid traversing through the toolsetter. The post has been tested on over a dozen jobs, but not every machine and configuration. **Dry-run your first job above the workpiece and verify clearance.**
+After a tool change, the post moves to XY while still at park height, then descends to clearance to avoid traversing through the toolsetter. When the next operation with the same tool has a higher clearance height, it goes up first and then across. The post has been tested on over a dozen jobs, but not every machine and configuration. **Dry-run your first job above the workpiece and verify clearance.**
