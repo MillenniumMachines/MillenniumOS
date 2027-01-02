@@ -48,7 +48,7 @@ The information contained here is for advanced users who want to understand furt
 
 ### Notes
 
-- You _must_ be using RRF `v3.6.1` or above. RRF `v3.6.0` and older apply rotation compensation (`G68`) in the wrong direction, which doubles the error of a rotated workpiece instead of removing it. MOS also uses many 'meta gcode' features that do not exist in versions before `v3.6.0-rc.3`.
+- You _must_ be using RRF and DWC `v3.6.1` or a later `v3.6` release. DWC `v3.7` does not load the MOS plugin, and the macros print warnings on RRF `v3.7`. For RRF `v3.7.1`, use [MOS-nxt](https://github.com/MillenniumMachines/MOS-nxt) instead. RRF `v3.6.0` and older apply rotation compensation (`G68`) in the wrong direction, which doubles the error of a rotated workpiece instead of removing it. MOS also uses many 'meta gcode' features that do not exist in versions before `v3.6.0-rc.3`.
 - MOS includes its own `daemon.g` file to implement repetitive tasks, such as VSSC. If you want to implement your own repetitive tasks, you should create a `user-daemon.g` file in the `/sys` directory, which MillenniumOS will run during its' own daemon loop. Disabling the MOS daemon tasks will also disable any `user-daemon.g` tasks. Do not use any long-running loops inside `user-daemon.g` as this will interfere with MOS's own daemon behaviour.
 
 ### RRF Config
